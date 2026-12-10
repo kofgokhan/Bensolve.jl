@@ -302,7 +302,9 @@ end
 MOI.get(model::Optimizer, ::MOI.ResultCount) = length(model.upper_img)
 
 function MOI.get(model::Optimizer, ::MOI.TerminationStatus)::MOI.TerminationStatusCode
-    if model.status == VLP_OPTIMAL
+    if model.status == VLP_NOSTATUS
+        return MOI.OPTIMIZE_NOT_CALLED
+    elseif model.status == VLP_OPTIMAL
         return MOI.OPTIMAL
     elseif model.status == VLP_INFEASIBLE
         return MOI.INFEASIBLE
@@ -310,9 +312,8 @@ function MOI.get(model::Optimizer, ::MOI.TerminationStatus)::MOI.TerminationStat
         return MOI.DUAL_INFEASIBLE
     elseif model.status == VLP_NOVERTEX
         return MOI.INFEASIBLE_OR_UNBOUNDED
-    elseif model.status in (VLP_INPUTERROR, VLP_UNEXPECTED_STATUS)
-        return MOI.OTHER_ERROR
     end
+    return MOI.OTHER_ERROR  # VLP_INPUTERROR, VLP_UNEXPECTED_STATUS, unknown
 end
 
 function MOI.get(model::Optimizer, attr::MOI.ObjectiveValue)
