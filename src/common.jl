@@ -70,8 +70,61 @@ function _get_default_sol()
     )
 end
 
-function _sol_init(vlp, opt)
+_empty_image() = Dict{_SolutionIndex,_Solution}()
+
+# Read one image (`_img_*.sol`) with its preimage (`_pre_img_*.sol`); `neighbors`
+# maps a 0-based solution id to its adjacency/incidence list.
+function _read_image(img_file, pre_img_file, neighbors)
+    image = _empty_image()
+    open(img_file) do f_img
+        open(pre_img_file) do f_pre_img
+            for (i, (line_img, line_pre_img)) in
+                enumerate(zip(eachline(f_img), eachline(f_pre_img)))
+                id = i - 1
+                isvertex, y... = parse.(Float64, split(line_img))
+                x = parse.(Float64, split(line_pre_img))
+                image[_SolutionIndex(id)] = _Solution(id, x, y, neighbors[id], isvertex == 1)
+            end
+        end
+    end
+    return image
+end
+
+function _solve!(vlp, opt, filename::AbstractString; owns_vlp::Bool)
     sol = _get_default_sol()
-    sol_init(sol, vlp, opt)
-    return sol
+    lp_initialized = false
+    try
+        return mktempdir("."; prefix = "jl_Bensolve_") do tmp
+            # Set output location
+            set_opt(opt, 7, ["./bensolve", filename, "-s", "--output_filename", tmp * "/", "--message_level", "0"])
+            if sol_init(sol, vlp, opt) != 0
+                return VLP_INPUTERROR, _empty_image(), _empty_image(), 0.0
+            end
+            lp_init(vlp)
+            lp_initialized = true
+            elapsed_time = @elapsed ret = alg(sol, vlp, opt) # need to handle when ret != 0
+            if ret > 0
+                num = lp_get_num(Csize_t(0))
+                write_log_file(vlp, sol, opt, Cdouble(elapsed_time), num)
+                display_info(opt, Cdouble(elapsed_time), num)
+            end
+            status = sol[].status
+            upper_img, lower_img = _empty_image(), _empty_image()
+            if status == VLP_OPTIMAL
+                adj = _load_adj_inc_info(tmp * "/_adj_p.sol")
+                inc = _load_adj_inc_info(tmp * "/_inc_p.sol")
+                upper_img = _read_image(tmp * "/_img_p.sol", tmp * "/_pre_img_p.sol", adj)
+                lower_img = _read_image(tmp * "/_img_d.sol", tmp * "/_pre_img_d.sol", inc)
+            end
+            return status, upper_img, lower_img, elapsed_time
+        end
+    finally
+        if lp_initialized
+            lp_free(Csize_t(0))
+        end
+        sol_free(sol)
+        if owns_vlp
+            vlp_free(vlp)
+        end
+    end
 end
