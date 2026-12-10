@@ -3,6 +3,7 @@ Following is taken from [Bensolve](http://bensolve.org/) documentation:
 # Bensolve.jl
 
 [![Build Status](https://github.com/kofgokhan/Bensolve.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/kofgokhan/Bensolve.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/kofgokhan/Bensolve.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/kofgokhan/Bensolve.jl)
 
 Bensolve is a solver for vector linear programs (VLP), in particular, for the subclass of
 multiple objective linear programs (MOLP). The present version is based on Benson’s
