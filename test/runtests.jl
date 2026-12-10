@@ -59,6 +59,15 @@ end
     end
 end
 
+@testset "MOI status before optimize!" begin
+    model = Model(Bensolve.Optimizer)
+    @test termination_status(model) == MOI.OPTIMIZE_NOT_CALLED
+    opt = Bensolve.Optimizer()
+    @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
+    MOI.empty!(opt)
+    @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
+end
+
 @testset "Bensolve.jl using MOI interface" begin
     for i = 1:6
         filename = "examples/ex0$(i).vlp"
