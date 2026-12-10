@@ -92,21 +92,21 @@ function vlp_solve(
 
     cone_gen = cone_gen_type(ctype)
 
-    gen = eltype(generator_matrix)[]
-    if cone_gen in [CONE, DUALCONE]
-        gen = collect(Iterators.flatten(generator_matrix'))
+    # Owned Cdouble buffers: C reads these via raw pointers, so they must be
+    # Float64 and kept alive (GC.@preserve below) for the whole solve.
+    gen::Vector{Cdouble} = if cone_gen in (CONE, DUALCONE)
+        Cdouble.(vec(permutedims(generator_matrix)))
     else
-        gen = collect(Iterators.flatten(LinearAlgebra.I(n_gen)'))
+        Cdouble.(vec(Matrix{Cdouble}(LinearAlgebra.I, n_gen, n_gen)))
     end
-    gen_ptr = pointer(gen)
-
-    c = duality_vector
-    c_ptr = pointer(c)
+    c::Vector{Cdouble} = Cdouble.(duality_vector)
 
     # Get a default opttype
     opt = _get_default_opt()
 
-    GC.@preserve l2d l2d_ref rows row_refs cols col_refs gen_ptr c_ptr begin
+    GC.@preserve l2d l2d_ref rows row_refs cols col_refs gen c begin
+        gen_ptr = pointer(gen)
+        c_ptr = pointer(c)
         # Build the problem
         vlp = vlptype(
             pointer_from_objref(l2d),
