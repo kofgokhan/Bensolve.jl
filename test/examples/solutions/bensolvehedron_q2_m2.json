@@ -1,0 +1,12 @@
+{"upper_image": [
+  {"y": [0.0, 1.0], "isvertex": false},
+  {"y": [1.0, 0.0], "isvertex": false},
+  {"y": [-27.0, 0.0], "isvertex": true},
+  {"y": [-26.0, -5.0], "isvertex": true},
+  {"y": [-25.0, -8.0], "isvertex": true},
+  {"y": [-22.0, -13.0], "isvertex": true},
+  {"y": [-13.0, -22.0], "isvertex": true},
+  {"y": [-8.0, -25.0], "isvertex": true},
+  {"y": [-5.0, -26.0], "isvertex": true},
+  {"y": [0.0, -27.0], "isvertex": true}
+]}

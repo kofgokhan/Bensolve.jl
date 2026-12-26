@@ -1,0 +1,8 @@
+{"upper_image": [
+  {"y": [0.0, 1.0], "isvertex": false},
+  {"y": [1.0, 0.0], "isvertex": false},
+  {"y": [-8.0, 0.0], "isvertex": true},
+  {"y": [-7.0, -3.0], "isvertex": true},
+  {"y": [-3.0, -7.0], "isvertex": true},
+  {"y": [0.0, -8.0], "isvertex": true}
+]}

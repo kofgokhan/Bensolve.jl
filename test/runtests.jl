@@ -22,6 +22,10 @@ function _test_against_solution(name, X, Y)
     B = _extract_constraint_matrix_from_file(filename, m, n)
     a, b = _extract_row_bounds(filename, m)
     l, u = _extract_col_bounds(filename, n)
+    return _test_against_solution(name, P, B, a, b, l, u, X, Y)
+end
+
+function _test_against_solution(name, P, B, a, b, l, u, X, Y)
     solution = JSON.parsefile("examples/solutions/$name.json")["upper_image"]
     same(y1, y2) = isapprox(y1, y2; atol = 1e-6)
     attains(x, y) =
@@ -36,6 +40,8 @@ function _test_against_solution(name, X, Y)
         end
     end
 end
+
+const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
 
 @testset "Bensolve.jl using *.vlp files" begin
     for i = 1:6
@@ -54,6 +60,20 @@ end
         status, img, _ = solve("examples/$name.vlp")
         @test status == Bensolve.VLP_OPTIMAL
         _test_against_solution(name, [v.x for v in values(img)], [v.y for v in values(img)])
+    end
+
+    @testset "bensolvehedron q=$q, m=$m, $sense" for (q, m) in BENSOLVEHEDRA,
+        (sense, opt_dir) in [("min", 1), ("max", -1)]
+
+        P, B, a, b, l, u = _bensolvehedron(q, m)
+        status, img, _ = mktempdir() do dir
+            filename = joinpath(dir, "bensolvehedron.vlp")
+            _write_vlp(filename, opt_dir * P, B, a, b, l, u, opt_dir)
+            return solve(filename)
+        end
+        @test status == Bensolve.VLP_OPTIMAL
+        X, Y = [v.x for v in values(img)], [v.y for v in values(img)]
+        _test_against_solution("bensolvehedron_q$(q)_m$(m)", P, B, a, b, l, u, X, opt_dir .* Y)
     end
 end
 
@@ -126,6 +146,16 @@ end
                 [v.y for v in values(min_img)],
             )
         end
+    end
+
+    @testset "bensolvehedron q=$q, m=$m, $sense" for (q, m) in BENSOLVEHEDRA,
+        (sense, opt_dir) in [("min", 1), ("max", -1)]
+
+        P, B, a, b, l, u = _bensolvehedron(q, m)
+        status, img, _ = molp_solve(opt_dir * P, B, a, b, l, u, opt_dir)
+        @test status == Bensolve.VLP_OPTIMAL
+        X, Y = [v.x for v in values(img)], [v.y for v in values(img)]
+        _test_against_solution("bensolvehedron_q$(q)_m$(m)", P, B, a, b, l, u, X, opt_dir .* Y)
     end
 
     @testset "max with known vertices" begin
@@ -225,6 +255,21 @@ end
         X = [value.(x; result = i) for i = 1:result_count(model)]
         Y = [objective_value(model; result = i) for i = 1:result_count(model)]
         _test_against_solution(name, X, Y)
+    end
+
+    @testset "bensolvehedron q=$q, m=$m, $sense" for (q, m) in BENSOLVEHEDRA,
+        (sense, opt_dir) in [("min", 1), ("max", -1)]
+
+        P, B, a, b, l, u = _bensolvehedron(q, m)
+        model = Model(Bensolve.Optimizer)
+        @variable(model, x[1:size(P, 2)])
+        @constraint(model, a .<= B * x .<= b)
+        @objective(model, opt_dir == 1 ? MOI.MIN_SENSE : MOI.MAX_SENSE, opt_dir * P * x)
+        optimize!(model)
+        @test termination_status(model) == MOI.OPTIMAL
+        X = [value.(x; result = i) for i = 1:result_count(model)]
+        Y = [objective_value(model; result = i) for i = 1:result_count(model)]
+        _test_against_solution("bensolvehedron_q$(q)_m$(m)", P, B, a, b, l, u, X, opt_dir .* Y)
     end
 
     @testset "max with known vertices" begin
