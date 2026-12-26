@@ -127,7 +127,7 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
     for (i, obj) in enumerate(objs)
         obj_constants[i] = obj.constant
         for term in obj.terms
-            objective_matrix[i, dest.map[term.variable].value] = term.coefficient
+            objective_matrix[i, dest.map[term.variable].value] += term.coefficient
         end
     end
 
@@ -152,8 +152,9 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
             MOI.get(src, MOI.ListOfConstraintIndices{MOI.ScalarAffineFunction{Float64},S}())
         for ci in constraints
             f = MOI.get(src, MOI.ConstraintFunction(), ci)
+            MOI.throw_if_scalar_and_constant_not_zero(f, S)
             for term in f.terms
-                constraint_matrix[dest.map[ci].value, dest.map[term.variable].value] =
+                constraint_matrix[dest.map[ci].value, dest.map[term.variable].value] +=
                     term.coefficient
             end
             s = MOI.get(src, MOI.ConstraintSet(), ci)
@@ -161,6 +162,13 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
             if !isinf(lower) a[dest.map[ci].value] = lower end
             if !isinf(upper) b[dest.map[ci].value] = upper end
         end
+    end
+    # Bensolve has no objective constants: add them as a variable fixed to 1.
+    if !iszero(obj_constants)
+        objective_matrix = [objective_matrix obj_constants]
+        constraint_matrix = [constraint_matrix spzeros(m)]
+        push!(l, 1.0)
+        push!(u, 1.0)
     end
     C = MOI.get(src, OrderingCone())
     c = MOI.get(src, DualityVector())

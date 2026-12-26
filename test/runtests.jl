@@ -390,6 +390,69 @@ end
         end
     end
 
+    @testset "constants and repeated terms" begin
+        @testset "objective constants, $sense" for (sense, s) in
+                                                   [(MOI.MIN_SENSE, 1), (MOI.MAX_SENSE, -1)]
+            for cone in [false, true]
+                model = Model(Bensolve.Optimizer)
+                @variable(model, x[1:2] >= 0)
+                @constraint(model, 2x[1] + x[2] >= 6)
+                @constraint(model, x[1] + 2x[2] >= 6)
+                @objective(model, sense, s * [x[1] - x[2] + 100, x[1] + x[2] - 7])
+                if cone
+                    MOI.set(model, Bensolve.OrderingCone(), [1.0 0.0; 0.0 1.0])
+                    MOI.set(model, Bensolve.DualityVector(), [1.0, 1.0])
+                    MOI.set(model, Bensolve.ConeType(), 0)
+                end
+                optimize!(model)
+                @test termination_status(model) == MOI.OPTIMAL
+                N = 1:result_count(model)
+                results = sort([
+                    s * objective_value(model; result = i) => value.(x; result = i) for i in N
+                ])
+                @test length(results) == 4
+                @test first.(results) ≈ [[-1, 1], [1, 0], [94, -1], [100, -3]]
+                @test last.(results[3:4]) ≈ [[0, 6], [2, 2]]
+                D = [MOI.get(model, MOI.DualObjectiveValue(i)) for i in N]
+                for y in [[0.0, -3s], [0.5, 46.5s], [0.25, 22.75s]]
+                    @test any(isapprox(y; atol = 1e-8), D)
+                end
+            end
+        end
+
+        function _solve_moi(objective, constraint, set)
+            src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{Float64}())
+            x = MOI.add_variables(src, 2)
+            MOI.add_constraint.(src, x, MOI.GreaterThan(1.0))
+            term(i, j) = MOI.VectorAffineTerm(i, MOI.ScalarAffineTerm(1.0, x[j]))
+            f = MOI.VectorAffineFunction([term(i, j) for (i, j) in objective], zeros(2))
+            MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+            MOI.set(src, MOI.ObjectiveFunction{typeof(f)}(), f)
+            MOI.add_constraint(src, constraint(x), set)
+            opt = Bensolve.Optimizer()
+            MOI.optimize!(opt, src)
+            return opt
+        end
+
+        @testset "repeated objective terms" begin
+            opt = _solve_moi(
+                [(1, 1), (1, 1), (2, 2)],
+                x -> MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.(1.0, x), 0.0),
+                MOI.GreaterThan(0.0),
+            )
+            Y = [MOI.get(opt, MOI.ObjectiveValue(i)) for i = 1:MOI.get(opt, MOI.ResultCount())]
+            @test sort(Y) ≈ [[0, 1], [1, 0], [2, 1]]
+        end
+
+        @testset "constraint constants" begin
+            @test_throws MOI.ScalarFunctionConstantNotZero _solve_moi(
+                [(1, 1), (2, 2)],
+                x -> MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.(1.0, x), 5.0),
+                MOI.GreaterThan(6.0),
+            )
+        end
+    end
+
     @testset "max with known vertices" begin
         P = [1.0 0.0; 0.0 1.0]
         B = [1.0 1.0; 1.0 3.0]
