@@ -363,7 +363,7 @@ end
             model = _model(P, B, a)
             optimize!(model)
             @test !has_duals(model)
-            @test_throws Exception dual.(model[:c])
+            @test_throws MOI.GetAttributeNotAllowed{MOI.ConstraintDual} dual.(model[:c])
             _, _, img, _ = molp_solve(P, B, a, [Inf, Inf], [0.0, 0.0], [Inf, Inf])
             @test all(v -> isempty(v.x), values(img))
         end

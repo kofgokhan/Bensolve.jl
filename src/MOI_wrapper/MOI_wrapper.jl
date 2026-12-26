@@ -267,6 +267,10 @@ end
 
 MOI.get(::Optimizer, ::MOI.DualStatus) = MOI.NO_SOLUTION
 
+function MOI.get(::Optimizer, attr::MOI.ConstraintDual, ::MOI.ConstraintIndex)
+    return throw(MOI.GetAttributeNotAllowed(attr, "Dual solutions are not supported."))
+end
+
 function MOI.get(model::Optimizer, attr::MOI.PrimalStatus)
     if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.upper_img)
         return MOI.FEASIBLE_POINT
