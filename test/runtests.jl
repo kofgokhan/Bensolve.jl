@@ -272,6 +272,138 @@ end
         _test_against_solution("bensolvehedron_q$(q)_m$(m)", P, B, a, b, l, u, X, opt_dir .* Y)
     end
 
+    @testset "getters" begin
+        function _model(P, B, a; free = false)
+            model = Model(Bensolve.Optimizer)
+            @variable(model, x[1:size(P, 2)])
+            free || set_lower_bound.(x, 0)
+            @constraint(model, c, B * x .>= a)
+            @objective(model, Min, P * x)
+            return model
+        end
+
+        P, B, a = [1.0 -1.0; 1.0 1.0], [2.0 1.0; 1.0 2.0], [6.0, 6.0]
+
+        @testset "optimal" begin
+            model = _model(P, B, a)
+            @test solver_name(model) == "Bensolve"
+            optimize!(model)
+            @test termination_status(model) == MOI.OPTIMAL
+            @test primal_status(model) == MOI.FEASIBLE_POINT
+            @test dual_status(model) == MOI.FEASIBLE_POINT
+            @test raw_status(model) == "VLP is solved"
+            @test result_count(model) == 4
+            @test solve_time(model) > 0
+            Y = [MOI.get(model, MOI.DualObjectiveValue(i)) for i = 1:4]
+            for y in [[0.0, 4.0], [0.5, 0.0], [0.25, 3.0]]
+                @test any(isapprox(y; atol = 1e-8), Y)
+            end
+        end
+
+        @testset "infeasible" begin
+            model = _model(P, [B; -1.0 -1.0], [a; -1.0])
+            optimize!(model)
+            @test termination_status(model) == MOI.INFEASIBLE
+            @test_broken primal_status(model) == MOI.NO_SOLUTION
+            @test dual_status(model) == MOI.NO_SOLUTION
+            @test raw_status(model) == "VLP is infeasible"
+            @test result_count(model) == 0
+        end
+
+        @testset "unbounded" begin
+            model = _model([-1.0 0.0; 0.0 -1.0], B, a)
+            optimize!(model)
+            @test termination_status(model) == MOI.DUAL_INFEASIBLE
+            @test primal_status(model) == MOI.NO_SOLUTION
+            @test dual_status(model) == MOI.NO_SOLUTION
+            @test raw_status(model) == "VLP is totally unbounded, there is no solution"
+            @test result_count(model) == 0
+        end
+
+        @testset "no vertex" begin
+            model = _model([1.0 0.0; -1.0 0.0], [0.0 1.0], [0.0]; free = true)
+            optimize!(model)
+            @test termination_status(model) == MOI.INFEASIBLE_OR_UNBOUNDED
+            @test primal_status(model) == MOI.NO_SOLUTION
+            @test raw_status(model) ==
+                  "upper image of VLP has no vertex (this case is not covered by this version)"
+        end
+
+        @testset "input error" begin
+            model = _model(P, B, a)
+            MOI.set(model, Bensolve.OrderingCone(), [1.0 0.0; 0.0 1.0])
+            MOI.set(model, Bensolve.DualityVector(), [-1.0, 1.0])
+            MOI.set(model, Bensolve.ConeType(), 0)
+            optimize!(model)
+            @test termination_status(model) == MOI.OTHER_ERROR
+            @test primal_status(model) == MOI.NO_SOLUTION
+            @test raw_status(model) == "Unknown Status"
+        end
+
+        @testset "cone attributes" begin
+            opt = Bensolve.Optimizer()
+            @test MOI.is_empty(opt)
+            @test MOI.get(opt, Bensolve.OrderingCone()) === nothing
+            @test MOI.get(opt, Bensolve.DualityVector()) === nothing
+            @test MOI.get(opt, Bensolve.ConeType()) == Bensolve.DEFAULT
+            C, c = [1.0 0.0; 0.0 1.0], [1.0, 1.0]
+            MOI.set(opt, Bensolve.OrderingCone(), C)
+            MOI.set(opt, Bensolve.DualityVector(), c)
+            MOI.set(opt, Bensolve.ConeType(), Bensolve.CONE)
+            @test MOI.get(opt, Bensolve.OrderingCone()) == C
+            @test MOI.get(opt, Bensolve.DualityVector()) == c
+            @test MOI.get(opt, Bensolve.ConeType()) == Bensolve.CONE
+            @test !MOI.is_empty(opt)
+            MOI.empty!(opt)
+            @test MOI.is_empty(opt)
+        end
+
+        @testset "constraint duals" begin
+            model = _model(P, B, a)
+            optimize!(model)
+            for (y, u) in [([0.0, 4.0], [1 / 3, 1 / 3]), ([0.25, 3.0], [0.5, 0.0])]
+                i = findfirst(
+                    i -> isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8),
+                    1:4,
+                )
+                @test_broken isapprox(dual.(model[:c]; result = i), u; atol = 1e-8)
+            end
+        end
+
+        @testset "constraint duals with mixed senses" begin
+            model = _model(P, B, a)
+            @constraint(model, d, sum(model[:x]) <= 100)
+            optimize!(model)
+            y = [0.25, 3.0]
+            i = findfirst(1:result_count(model)) do i
+                return isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8)
+            end
+            @test_broken isapprox(dual.(model[:c]; result = i), [0.5, 0.0]; atol = 1e-8)
+            @test_broken isapprox(dual(d; result = i), 0.0; atol = 1e-8)
+        end
+
+        @testset "variable indices with gaps" begin
+            src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{Float64}())
+            x = MOI.add_variables(src, 3)
+            MOI.delete(src, x[1])
+            MOI.add_constraint.(src, x[2:3], MOI.GreaterThan.([1.0, 2.0]))
+            terms = [
+                MOI.VectorAffineTerm(i, MOI.ScalarAffineTerm(1.0, x[i+1])) for i = 1:2
+            ]
+            f = MOI.VectorAffineFunction(terms, zeros(2))
+            MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+            MOI.set(src, MOI.ObjectiveFunction{typeof(f)}(), f)
+            opt = Bensolve.Optimizer()
+            map, _ = MOI.optimize!(opt, src)
+            i = findfirst(1:MOI.get(opt, MOI.ResultCount())) do i
+                return isapprox(MOI.get(opt, MOI.ObjectiveValue(i)), [1.0, 2.0]; atol = 1e-8)
+            end
+            @test i !== nothing
+            @test_broken MOI.get(opt, MOI.VariablePrimal(i), map[x[2]]) ≈ 1.0
+            @test_broken MOI.get(opt, MOI.VariablePrimal(i), map[x[3]]) ≈ 2.0
+        end
+    end
+
     @testset "max with known vertices" begin
         P = [1.0 0.0; 0.0 1.0]
         B = [1.0 1.0; 1.0 3.0]
