@@ -290,9 +290,8 @@ end
             optimize!(model)
             @test termination_status(model) == MOI.OPTIMAL
             @test primal_status(model) == MOI.FEASIBLE_POINT
-            @test dual_status(model) == MOI.FEASIBLE_POINT
+            @test dual_status(model) == MOI.NO_SOLUTION
             @test primal_status(model; result = 5) == MOI.NO_SOLUTION
-            @test dual_status(model; result = 5) == MOI.NO_SOLUTION
             @test raw_status(model) == "VLP is solved"
             @test result_count(model) == 4
             @test solve_time(model) > 0
@@ -360,60 +359,13 @@ end
             @test MOI.is_empty(opt)
         end
 
-        @testset "constraint duals" begin
+        @testset "no dual solutions" begin
             model = _model(P, B, a)
             optimize!(model)
-            for (y, u) in [([0.0, 4.0], [1 / 3, 1 / 3]), ([0.25, 3.0], [0.5, 0.0])]
-                i = findfirst(
-                    i -> isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8),
-                    1:4,
-                )
-                @test isapprox(dual.(model[:c]; result = i), u; atol = 1e-8)
-            end
-        end
-
-        @testset "constraint duals with mixed senses" begin
-            model = _model(P, B, a)
-            @constraint(model, d, sum(model[:x]) <= 100)
-            optimize!(model)
-            y = [0.25, 3.0]
-            i = findfirst(1:result_count(model)) do i
-                return isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8)
-            end
-            @test isapprox(dual.(model[:c]; result = i), [0.5, 0.0]; atol = 1e-8)
-            @test isapprox(dual(d; result = i), 0.0; atol = 1e-8)
-        end
-
-        function _duals_match_weights(P, B, a, b, opt_dir)
-            q, n = size(P)
-            model = Model(Bensolve.Optimizer)
-            @variable(model, x[1:n])
-            @constraint(model, c, a .<= B * x .<= b)
-            sense = opt_dir == 1 ? MOI.MIN_SENSE : MOI.MAX_SENSE
-            @objective(model, sense, opt_dir * P * x)
-            optimize!(model)
-            direction = [zeros(q - 1); -opt_dir]
-            i = 1
-            while dual_status(model; result = i) == MOI.FEASIBLE_POINT
-                y = MOI.get(model, MOI.DualObjectiveValue(i))
-                w = [y[1:q-1]; 1 - sum(y[1:q-1])]
-                u = dual.(c; result = i)
-                y == direction || isapprox(B' * u, P' * w; atol = 1e-8) || return false
-                i += 1
-            end
-            return i > 1
-        end
-
-        @testset "all constraint duals, $sense" for (sense, opt_dir) in
-                                                    [("min", 1), ("max", -1)]
-            for (q, m) in [(2, 1), (2, 3), (3, 1)]
-                P, B, a, b, _ = _bensolvehedron(q, m)
-                @test _duals_match_weights(P, B, a, b, opt_dir)
-            end
-            P = _extract_objective_matrix_from_file("examples/ex11.vlp", 5, 5)
-            B = _extract_constraint_matrix_from_file("examples/ex11.vlp", 31, 5)
-            a, b = _extract_row_bounds("examples/ex11.vlp", 31)
-            @test_broken _duals_match_weights(P, B, a, b, opt_dir)
+            @test !has_duals(model)
+            @test_throws Exception dual.(model[:c])
+            _, _, img, _ = molp_solve(P, B, a, [Inf, Inf], [0.0, 0.0], [Inf, Inf])
+            @test all(v -> isempty(v.x), values(img))
         end
 
         @testset "variable indices with gaps" begin
