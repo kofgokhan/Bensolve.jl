@@ -290,7 +290,8 @@ end
             optimize!(model)
             @test termination_status(model) == MOI.OPTIMAL
             @test primal_status(model) == MOI.FEASIBLE_POINT
-            @test dual_status(model) == MOI.FEASIBLE_POINT
+            @test dual_status(model) == MOI.NO_SOLUTION
+            @test primal_status(model; result = 5) == MOI.NO_SOLUTION
             @test raw_status(model) == "VLP is solved"
             @test result_count(model) == 4
             @test solve_time(model) > 0
@@ -304,7 +305,7 @@ end
             model = _model(P, [B; -1.0 -1.0], [a; -1.0])
             optimize!(model)
             @test termination_status(model) == MOI.INFEASIBLE
-            @test_broken primal_status(model) == MOI.NO_SOLUTION
+            @test primal_status(model) == MOI.NO_SOLUTION
             @test dual_status(model) == MOI.NO_SOLUTION
             @test raw_status(model) == "VLP is infeasible"
             @test result_count(model) == 0
@@ -358,28 +359,13 @@ end
             @test MOI.is_empty(opt)
         end
 
-        @testset "constraint duals" begin
+        @testset "no dual solutions" begin
             model = _model(P, B, a)
             optimize!(model)
-            for (y, u) in [([0.0, 4.0], [1 / 3, 1 / 3]), ([0.25, 3.0], [0.5, 0.0])]
-                i = findfirst(
-                    i -> isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8),
-                    1:4,
-                )
-                @test_broken isapprox(dual.(model[:c]; result = i), u; atol = 1e-8)
-            end
-        end
-
-        @testset "constraint duals with mixed senses" begin
-            model = _model(P, B, a)
-            @constraint(model, d, sum(model[:x]) <= 100)
-            optimize!(model)
-            y = [0.25, 3.0]
-            i = findfirst(1:result_count(model)) do i
-                return isapprox(MOI.get(model, MOI.DualObjectiveValue(i)), y; atol = 1e-8)
-            end
-            @test_broken isapprox(dual.(model[:c]; result = i), [0.5, 0.0]; atol = 1e-8)
-            @test_broken isapprox(dual(d; result = i), 0.0; atol = 1e-8)
+            @test !has_duals(model)
+            @test_throws MOI.GetAttributeNotAllowed{MOI.ConstraintDual} dual.(model[:c])
+            _, _, img, _ = molp_solve(P, B, a, [Inf, Inf], [0.0, 0.0], [Inf, Inf])
+            @test all(v -> isempty(v.x), values(img))
         end
 
         @testset "variable indices with gaps" begin
@@ -399,8 +385,8 @@ end
                 return isapprox(MOI.get(opt, MOI.ObjectiveValue(i)), [1.0, 2.0]; atol = 1e-8)
             end
             @test i !== nothing
-            @test_broken MOI.get(opt, MOI.VariablePrimal(i), map[x[2]]) ≈ 1.0
-            @test_broken MOI.get(opt, MOI.VariablePrimal(i), map[x[3]]) ≈ 2.0
+            @test MOI.get(opt, MOI.VariablePrimal(i), map[x[2]]) ≈ 1.0
+            @test MOI.get(opt, MOI.VariablePrimal(i), map[x[3]]) ≈ 2.0
         end
     end
 

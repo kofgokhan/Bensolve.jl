@@ -265,19 +265,15 @@ function MOI.get(model::Optimizer, ::ConeType)
     return model.ctype
 end
 
-function MOI.get(model::Optimizer, ::MOI.DualStatus)
-    if model.status == VLP_OPTIMAL
-        return MOI.FEASIBLE_POINT
-    else
-        return MOI.NO_SOLUTION
-    end
+MOI.get(::Optimizer, ::MOI.DualStatus) = MOI.NO_SOLUTION
+
+function MOI.get(::Optimizer, attr::MOI.ConstraintDual, ::MOI.ConstraintIndex)
+    return throw(MOI.GetAttributeNotAllowed(attr, "Dual solutions are not supported."))
 end
 
-function MOI.get(model::Optimizer, ::MOI.PrimalStatus)::MOI.ResultStatusCode
-    if model.status == VLP_OPTIMAL
+function MOI.get(model::Optimizer, attr::MOI.PrimalStatus)
+    if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.upper_img)
         return MOI.FEASIBLE_POINT
-    elseif model.status == VLP_INFEASIBLE
-        return MOI.INFEASIBLE_POINT
     else
         return MOI.NO_SOLUTION
     end
@@ -325,15 +321,7 @@ function MOI.get(model::Optimizer, ::MOI.SolveTimeSec)
 end
 
 function MOI.get(model::Optimizer, attr::MOI.VariablePrimal, x::MOI.VariableIndex)
-    model.upper_img[_SolutionIndex(attr.result_index - 1)].x[model.map[x].value]
-end
-
-function MOI.get(
-    model::Optimizer,
-    attr::MOI.ConstraintDual,
-    ci::MOI.ConstraintIndex{<:MOI.AbstractScalarFunction},
-)
-    return model.lower_img[_SolutionIndex(attr.result_index - 1)].y[model.map[ci].value]
+    model.upper_img[_SolutionIndex(attr.result_index - 1)].x[x.value]
 end
 
 function MOI.get(model::Optimizer, attr::MOI.DualObjectiveValue)

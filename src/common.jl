@@ -72,20 +72,14 @@ end
 
 _empty_image() = Dict{_SolutionIndex,_Solution}()
 
-# Read one image (`_img_*.sol`) with its preimage (`_pre_img_*.sol`); `neighbors`
-# maps a 0-based solution id to its adjacency/incidence list.
-function _read_image(img_file, pre_img_file, neighbors)
+# Read one image (`_img_*.sol`); `X` holds the preimage of each element and
+# `neighbors` maps a 0-based solution id to its adjacency/incidence list.
+function _read_image(img_file, X, neighbors)
     image = _empty_image()
-    open(img_file) do f_img
-        open(pre_img_file) do f_pre_img
-            for (i, (line_img, line_pre_img)) in
-                enumerate(zip(eachline(f_img), eachline(f_pre_img)))
-                id = i - 1
-                isvertex, y... = parse.(Float64, split(line_img))
-                x = parse.(Float64, split(line_pre_img))
-                image[_SolutionIndex(id)] = _Solution(id, x, y, neighbors[id], isvertex == 1)
-            end
-        end
+    for (i, (line, x)) in enumerate(zip(eachline(img_file), X))
+        id = i - 1
+        isvertex, y... = parse.(Float64, split(line))
+        image[_SolutionIndex(id)] = _Solution(id, x, y, neighbors[id], isvertex == 1)
     end
     return image
 end
@@ -113,8 +107,10 @@ function _solve!(vlp, opt, filename::AbstractString; owns_vlp::Bool)
             if status == VLP_OPTIMAL
                 adj = _load_adj_inc_info(tmp * "/_adj_p.sol")
                 inc = _load_adj_inc_info(tmp * "/_inc_p.sol")
-                upper_img = _read_image(tmp * "/_img_p.sol", tmp * "/_pre_img_p.sol", adj)
-                lower_img = _read_image(tmp * "/_img_d.sol", tmp * "/_pre_img_d.sol", inc)
+                X = [parse.(Float64, split(l)) for l in eachline(tmp * "/_pre_img_p.sol")]
+                upper_img = _read_image(tmp * "/_img_p.sol", X, adj)
+                # Bensolve 2.1.0 can return wrong dual solutions (`_pre_img_d.sol`).
+                lower_img = _read_image(tmp * "/_img_d.sol", Iterators.repeated(Float64[]), inc)
             end
             return status, upper_img, lower_img, elapsed_time
         end
