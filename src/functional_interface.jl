@@ -1,14 +1,3 @@
-function _matrix2list2d(A::AbstractMatrix{<:Real})
-    I, J, V = findnz(sparse(A))
-    idx1 = lp_idx.(I)
-    idx2 = lp_idx.(J)
-    data = Cdouble.(V)
-
-    l2d = list2d(Csize_t(length(data)), pointer(idx1), pointer(idx2), pointer(data))
-
-    return l2d, (idx1, idx2, data)
-end
-
 function _matrix2list2d(
     I::AbstractVector{Int}, 
     J::AbstractVector{Int}, 
@@ -56,6 +45,17 @@ function _vecs2boundlist(lb::AbstractVector{<:Real}, ub::AbstractVector{<:Real})
     return bounds, (idx, lb_, ub_, typ_)
 end
 
+function _build_A_ext(P::AbstractMatrix{<:Real}, B::AbstractMatrix{<:Real})
+    m, n, q = size(B)..., size(P, 1)
+    I_B, J_B, V_B = findnz(dropzeros(sparse(B)))
+    I_P, J_P, V_P = findnz(dropzeros(sparse(P)))
+    I = vcat(I_B, I_P .+ m, (m+1):(m+q))
+    J = vcat(J_B, J_P, (n+1):(n+q))
+    V = vcat(V_B, -V_P, ones(q))
+    l2d, l2d_ref = _matrix2list2d(I, J, V)
+    return l2d, l2d_ref, length(V_B), length(V_P)
+end
+
 function vlp_solve(
     P::AbstractMatrix{<:Real},
     B::AbstractMatrix{<:Real},
@@ -70,19 +70,9 @@ function vlp_solve(
 )
     # Getting the dimensions.
     m, n, q = size(B)..., size(P, 1)
-    nz, nzobj = sum(B .!= 0), sum(P .!= 0)
 
     # Building A_ext for vlptype
-    # A_ext = [B zeros(m, q); -P LinearAlgebra.I(q)]
-    # l2d, l2d_ref = _matrix2list2d(A_ext)
-    I_B, J_B, V_B = findnz(sparse(B))
-    I_P, J_P, V_P = findnz(sparse(-P))
-    I_P .+= m
-    I_I, J_I, V_I = (m+1):(m+q), (n+1):(n+q), fill(1.0, q)
-    I = vcat(I_B, I_P, I_I)
-    J = vcat(J_B, J_P, J_I)
-    V = vcat(V_B, V_P, V_I)
-    l2d, l2d_ref = _matrix2list2d(I, J, V)
+    l2d, l2d_ref, nz, nzobj = _build_A_ext(P, B)
 
     # Building the rows and cols for vlptype
     rows, row_refs = _vecs2boundlist(a, b)
@@ -139,11 +129,9 @@ function molp_solve(
 )
     # Getting the dimensions.
     m, n, q = size(B)..., size(P, 1)
-    nz, nzobj = sum(B .!= 0), sum(P .!= 0)
 
     # Building A_ext for vlptype
-    A_ext = [B zeros(m, q); -P LinearAlgebra.I(q)]
-    l2d, l2d_ref = _matrix2list2d(A_ext)
+    l2d, l2d_ref, nz, nzobj = _build_A_ext(P, B)
 
     # Building the rows and cols for vlptype
     rows, row_refs = _vecs2boundlist(a, b)
