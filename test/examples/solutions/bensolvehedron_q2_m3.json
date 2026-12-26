@@ -1,0 +1,18 @@
+{"upper_image": [
+  {"y": [0.0, 1.0], "isvertex": false},
+  {"y": [1.0, 0.0], "isvertex": false},
+  {"y": [-64.0, 0.0], "isvertex": true},
+  {"y": [-63.0, -7.0], "isvertex": true},
+  {"y": [-62.0, -12.0], "isvertex": true},
+  {"y": [-61.0, -15.0], "isvertex": true},
+  {"y": [-58.0, -22.0], "isvertex": true},
+  {"y": [-55.0, -27.0], "isvertex": true},
+  {"y": [-50.0, -34.0], "isvertex": true},
+  {"y": [-34.0, -50.0], "isvertex": true},
+  {"y": [-27.0, -55.0], "isvertex": true},
+  {"y": [-22.0, -58.0], "isvertex": true},
+  {"y": [-15.0, -61.0], "isvertex": true},
+  {"y": [-12.0, -62.0], "isvertex": true},
+  {"y": [-7.0, -63.0], "isvertex": true},
+  {"y": [0.0, -64.0], "isvertex": true}
+]}
