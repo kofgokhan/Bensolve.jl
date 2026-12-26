@@ -53,6 +53,7 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
     options::Dict{String,String}
     status::sol_status_type
     solve_time::Float64
+    sense::MOI.OptimizationSense
 
     Optimizer() = new(
         MOI.IndexMap(),
@@ -64,6 +65,7 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
         Dict{String,String}(),
         VLP_NOSTATUS,
         0.0,
+        MOI.FEASIBILITY_SENSE,
     )
 end
 
@@ -77,6 +79,7 @@ function MOI.empty!(optimizer::Optimizer)
     optimizer.options = Dict{String,String}()
     optimizer.status = VLP_NOSTATUS
     optimizer.solve_time = 0.0
+    optimizer.sense = MOI.FEASIBILITY_SENSE
     return
 end
 
@@ -95,6 +98,7 @@ end
 function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
     MOI.empty!(dest)
     sense = MOI.get(src, MOI.ObjectiveSense())
+    dest.sense = sense
     variables = MOI.get(src, MOI.ListOfVariableIndices())
     n = 0
     for x in variables
@@ -265,19 +269,17 @@ function MOI.get(model::Optimizer, ::ConeType)
     return model.ctype
 end
 
-function MOI.get(model::Optimizer, ::MOI.DualStatus)
-    if model.status == VLP_OPTIMAL
+function MOI.get(model::Optimizer, attr::MOI.DualStatus)
+    if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.lower_img)
         return MOI.FEASIBLE_POINT
     else
         return MOI.NO_SOLUTION
     end
 end
 
-function MOI.get(model::Optimizer, ::MOI.PrimalStatus)::MOI.ResultStatusCode
-    if model.status == VLP_OPTIMAL
+function MOI.get(model::Optimizer, attr::MOI.PrimalStatus)
+    if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.upper_img)
         return MOI.FEASIBLE_POINT
-    elseif model.status == VLP_INFEASIBLE
-        return MOI.INFEASIBLE_POINT
     else
         return MOI.NO_SOLUTION
     end
@@ -325,15 +327,16 @@ function MOI.get(model::Optimizer, ::MOI.SolveTimeSec)
 end
 
 function MOI.get(model::Optimizer, attr::MOI.VariablePrimal, x::MOI.VariableIndex)
-    model.upper_img[_SolutionIndex(attr.result_index - 1)].x[model.map[x].value]
+    model.upper_img[_SolutionIndex(attr.result_index - 1)].x[x.value]
 end
 
 function MOI.get(
     model::Optimizer,
     attr::MOI.ConstraintDual,
-    ci::MOI.ConstraintIndex{<:MOI.AbstractScalarFunction},
+    ci::MOI.ConstraintIndex{MOI.ScalarAffineFunction{Float64}},
 )
-    return model.lower_img[_SolutionIndex(attr.result_index - 1)].y[model.map[ci].value]
+    u = model.lower_img[_SolutionIndex(attr.result_index - 1)].x[ci.value]
+    return model.sense == MOI.MIN_SENSE ? u : -u
 end
 
 function MOI.get(model::Optimizer, attr::MOI.DualObjectiveValue)
