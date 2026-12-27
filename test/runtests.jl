@@ -2,6 +2,7 @@ using Test
 using Bensolve
 using JuMP
 using JSON
+using LinearAlgebra
 
 include("examples/example_utils.jl")
 
@@ -15,18 +16,19 @@ function _same_image(img1, img2)
     end
 end
 
-function _test_against_solution(name, X, Y)
+function _test_against_solution(name, X, Y; vertices_only = false)
     filename = "examples/$name.vlp"
     _, m, n, q = _extract_problem_info_from_file(filename)
     P = _extract_objective_matrix_from_file(filename, q, n)
     B = _extract_constraint_matrix_from_file(filename, m, n)
     a, b = _extract_row_bounds(filename, m)
     l, u = _extract_col_bounds(filename, n)
-    return _test_against_solution(name, P, B, a, b, l, u, X, Y)
+    return _test_against_solution(name, P, B, a, b, l, u, X, Y; vertices_only)
 end
 
-function _test_against_solution(name, P, B, a, b, l, u, X, Y)
+function _test_against_solution(name, P, B, a, b, l, u, X, Y; vertices_only = false)
     solution = JSON.parsefile("examples/solutions/$name.json")["upper_image"]
+    vertices_only && filter!(sol -> sol["isvertex"], solution)
     same(y1, y2) = isapprox(y1, y2; atol = 1e-6)
     attains(x, y) =
         same(P * x, y) &&
@@ -39,6 +41,23 @@ function _test_against_solution(name, P, B, a, b, l, u, X, Y)
             same(y, y_true) && (!sol["isvertex"] || attains(x, y))
         end
     end
+end
+
+function _is_edge(upper_img, lower_img, y1, y2)
+    id(y) = only(v.id.value for v in values(upper_img) if v.isvertex && v.y ≈ y)
+    i, j, q = id(y1), id(y2), length(y1)
+    weights = [
+        [v.y[1:q-1]; 1 - sum(v.y[1:q-1])] for
+        v in values(lower_img) if v.isvertex && i in v.adj && j in v.adj
+    ]
+    return length(weights) >= q - 1 && rank(reduce(hcat, weights); atol = 1e-6) == q - 1
+end
+
+function _test_directions_and_neighbors(img)
+    @test sort(extreme_directions(img)) ≈ [[-1, 1], [1, 0]]
+    v1, v2 = sort([v for v in values(img) if v.isvertex]; by = v -> v.y)
+    @test adjacent_vertices(img, v1) == [v2]
+    @test adjacent_vertices(img, v2) == [v1]
 end
 
 const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
@@ -54,6 +73,11 @@ const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
         Y_true = [Float64.(sol_i["y"]) for sol_i in sol["upper_image"]]
         @test sort(X) == sort(X_true)
         @test sort(Y) == sort(Y_true)
+    end
+
+    @testset "extreme directions and adjacent vertices" begin
+        _, img, _ = solve("examples/ex01.vlp")
+        _test_directions_and_neighbors(img)
     end
 
     @testset "$name" for name in ["ex08", "ex10", "ex11"]
@@ -78,6 +102,12 @@ const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
 end
 
 @testset "Bensolve.jl using functional interface" begin
+    @testset "extreme directions and adjacent vertices" begin
+        P, B = [1.0 -1.0; 1.0 1.0], [2.0 1.0; 1.0 2.0]
+        _, img, _ = molp_solve(P, B, [6.0, 6.0], [Inf, Inf], [0.0, 0.0], [Inf, Inf])
+        _test_directions_and_neighbors(img)
+    end
+
     for i = 1:6
         filename = "examples/ex0$(i).vlp"
         cone_gen = 2
@@ -226,10 +256,14 @@ end
         X = [value.(x, result=i) for i = 1:result_count(model)]
         Y = [objective_value(model, result=i) for i = 1:result_count(model)]
         sol = JSON.parsefile("examples/solutions/ex0$(i).json")
-        X_true = [Float64.(sol_i["x"]) for sol_i in sol["upper_image"]]
-        Y_true = [Float64.(sol_i["y"]) for sol_i in sol["upper_image"]]
+        vertices = filter(sol_i -> sol_i["isvertex"], sol["upper_image"])
+        directions = filter(sol_i -> !sol_i["isvertex"], sol["upper_image"])
+        X_true = [Float64.(sol_i["x"]) for sol_i in vertices]
+        Y_true = [Float64.(sol_i["y"]) for sol_i in vertices]
+        D_true = [Float64.(sol_i["y"]) for sol_i in directions]
         @test sort(X) == sort(X_true)
         @test sort(Y) == sort(Y_true)
+        @test sort(extreme_directions(model)) == sort(D_true)
     end
 
     @testset "$name" for name in ["ex08", "ex10", "ex11"]
@@ -254,7 +288,7 @@ end
         @test termination_status(model) == MOI.OPTIMAL
         X = [value.(x; result = i) for i = 1:result_count(model)]
         Y = [objective_value(model; result = i) for i = 1:result_count(model)]
-        _test_against_solution(name, X, Y)
+        _test_against_solution(name, X, Y; vertices_only = true)
     end
 
     @testset "bensolvehedron q=$q, m=$m, $sense" for (q, m) in BENSOLVEHEDRA,
@@ -269,7 +303,19 @@ end
         @test termination_status(model) == MOI.OPTIMAL
         X = [value.(x; result = i) for i = 1:result_count(model)]
         Y = [objective_value(model; result = i) for i = 1:result_count(model)]
-        _test_against_solution("bensolvehedron_q$(q)_m$(m)", P, B, a, b, l, u, X, opt_dir .* Y)
+        _test_against_solution(
+            "bensolvehedron_q$(q)_m$(m)",
+            P,
+            B,
+            a,
+            b,
+            l,
+            u,
+            X,
+            opt_dir .* Y;
+            vertices_only = true,
+        )
+        @test length(extreme_directions(model)) == q
     end
 
     @testset "getters" begin
@@ -291,14 +337,43 @@ end
             @test termination_status(model) == MOI.OPTIMAL
             @test primal_status(model) == MOI.FEASIBLE_POINT
             @test dual_status(model) == MOI.NO_SOLUTION
-            @test primal_status(model; result = 5) == MOI.NO_SOLUTION
+            @test primal_status(model; result = 3) == MOI.NO_SOLUTION
             @test raw_status(model) == "VLP is solved"
-            @test result_count(model) == 4
+            @test result_count(model) == 2
             @test solve_time(model) > 0
             Y = [MOI.get(model, MOI.DualObjectiveValue(i)) for i = 1:4]
             for y in [[0.0, 4.0], [0.5, 0.0], [0.25, 3.0]]
                 @test any(isapprox(y; atol = 1e-8), Y)
             end
+        end
+
+        @testset "extreme directions and adjacent vertices" begin
+            model = _model(P, B, a)
+            @test_throws OptimizeNotCalled extreme_directions(model)
+            optimize!(model)
+            @test sort(extreme_directions(model)) ≈ [[-1, 1], [1, 0]]
+            @test adjacent_vertices(model, 1) == [2]
+            @test adjacent_vertices(model, 2) == [1]
+            @test_throws MOI.ResultIndexBoundsError adjacent_vertices(model, 3)
+            @test_throws MOI.ResultIndexBoundsError objective_value(model; result = 3)
+            @test_throws MOI.ResultIndexBoundsError value(model[:x][1]; result = 3)
+        end
+
+        @testset "adjacent vertices, $sense" for (sense, s) in
+                                                 [(MOI.MIN_SENSE, 1), (MOI.MAX_SENSE, -1)]
+            Q, D, lhs, rhs, l, u = _bensolvehedron(3, 1)
+            model = Model(Bensolve.Optimizer)
+            @variable(model, x[1:size(Q, 2)])
+            @constraint(model, lhs .<= D * x .<= rhs)
+            @objective(model, sense, s * Q * x)
+            optimize!(model)
+            N = 1:result_count(model)
+            Y = [objective_value(model; result = i) for i in N]
+            edges = Set((i, j) for i in N for j in adjacent_vertices(model, i))
+            _, img, lower_img, _ = molp_solve(s * Q, D, lhs, rhs, l, u, s)
+            @test edges == Set(
+                (i, j) for i in N for j in N if i != j && _is_edge(img, lower_img, Y[i], Y[j])
+            )
         end
 
         @testset "infeasible" begin
@@ -407,13 +482,14 @@ end
                 optimize!(model)
                 @test termination_status(model) == MOI.OPTIMAL
                 N = 1:result_count(model)
+                @test sort(s .* extreme_directions(model)) ≈ [[-1, 1], [1, 0]]
                 results = sort([
                     s * objective_value(model; result = i) => value.(x; result = i) for i in N
                 ])
-                @test length(results) == 4
-                @test first.(results) ≈ [[-1, 1], [1, 0], [94, -1], [100, -3]]
-                @test last.(results[3:4]) ≈ [[0, 6], [2, 2]]
-                D = [MOI.get(model, MOI.DualObjectiveValue(i)) for i in N]
+                @test length(results) == 2
+                @test first.(results) ≈ [[94, -1], [100, -3]]
+                @test last.(results) ≈ [[0, 6], [2, 2]]
+                D = [MOI.get(model, MOI.DualObjectiveValue(i)) for i = 1:4]
                 for y in [[0.0, -3s], [0.5, 46.5s], [0.25, 22.75s]]
                     @test any(isapprox(y; atol = 1e-8), D)
                 end
@@ -441,7 +517,8 @@ end
                 MOI.GreaterThan(0.0),
             )
             Y = [MOI.get(opt, MOI.ObjectiveValue(i)) for i = 1:MOI.get(opt, MOI.ResultCount())]
-            @test sort(Y) ≈ [[0, 1], [1, 0], [2, 1]]
+            @test Y ≈ [[2, 1]]
+            @test sort(extreme_directions(opt)) ≈ [[0, 1], [1, 0]]
         end
 
         @testset "constraint constants" begin
@@ -465,6 +542,6 @@ end
         optimize!(model)
         @test termination_status(model) == MOI.OPTIMAL
         Y = [objective_value(model; result = i) for i = 1:result_count(model)]
-        @test all(y -> any(isapprox(y; atol = 1e-8), Y), Y_true)
+        @test sort(Y) ≈ Y_true
     end
 end

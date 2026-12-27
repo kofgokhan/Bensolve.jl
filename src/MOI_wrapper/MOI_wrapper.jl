@@ -50,6 +50,7 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
     duality_vector::Union{Nothing, AbstractVector{<:Real}}
     upper_img::Dict{_SolutionIndex,_Solution}
     lower_img::Dict{_SolutionIndex,_Solution}
+    vertices::Vector{_Solution}
     options::Dict{String,String}
     status::sol_status_type
     solve_time::Float64
@@ -61,6 +62,7 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
         nothing,
         Dict{_SolutionIndex,_Solution}(),
         Dict{_SolutionIndex,_Solution}(),
+        _Solution[],
         Dict{String,String}(),
         VLP_NOSTATUS,
         0.0,
@@ -74,6 +76,7 @@ function MOI.empty!(optimizer::Optimizer)
     optimizer.duality_vector = nothing
     optimizer.upper_img = Dict{_SolutionIndex,_Solution}()
     optimizer.lower_img = Dict{_SolutionIndex,_Solution}()
+    optimizer.vertices = _Solution[]
     optimizer.options = Dict{String,String}()
     optimizer.status = VLP_NOSTATUS
     optimizer.solve_time = 0.0
@@ -87,6 +90,7 @@ function MOI.is_empty(optimizer::Optimizer)
            optimizer.duality_vector === nothing &&
            isempty(optimizer.upper_img) &&
            isempty(optimizer.lower_img) &&
+           isempty(optimizer.vertices) &&
            isempty(optimizer.options) &&
            optimizer.status == VLP_NOSTATUS &&
            optimizer.solve_time == 0.0
@@ -206,6 +210,7 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
         dest.solve_time = solve_time
     end
 
+    dest.vertices = _sorted_solutions(v -> v.isvertex, dest.upper_img)
     return dest.map, false
 end
 
@@ -280,7 +285,7 @@ function MOI.get(::Optimizer, attr::MOI.ConstraintDual, ::MOI.ConstraintIndex)
 end
 
 function MOI.get(model::Optimizer, attr::MOI.PrimalStatus)
-    if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.upper_img)
+    if model.status == VLP_OPTIMAL && 1 <= attr.result_index <= length(model.vertices)
         return MOI.FEASIBLE_POINT
     else
         return MOI.NO_SOLUTION
@@ -303,7 +308,7 @@ function MOI.get(model::Optimizer, ::MOI.RawStatusString)
     end
 end
 
-MOI.get(model::Optimizer, ::MOI.ResultCount) = length(model.upper_img)
+MOI.get(model::Optimizer, ::MOI.ResultCount) = length(model.vertices)
 
 function MOI.get(model::Optimizer, ::MOI.TerminationStatus)::MOI.TerminationStatusCode
     if model.status == VLP_NOSTATUS
@@ -321,7 +326,8 @@ function MOI.get(model::Optimizer, ::MOI.TerminationStatus)::MOI.TerminationStat
 end
 
 function MOI.get(model::Optimizer, attr::MOI.ObjectiveValue)
-    return model.upper_img[_SolutionIndex(attr.result_index - 1)].y
+    MOI.check_result_index_bounds(model, attr)
+    return model.vertices[attr.result_index].y
 end
 
 function MOI.get(model::Optimizer, ::MOI.SolveTimeSec)
@@ -329,9 +335,76 @@ function MOI.get(model::Optimizer, ::MOI.SolveTimeSec)
 end
 
 function MOI.get(model::Optimizer, attr::MOI.VariablePrimal, x::MOI.VariableIndex)
-    model.upper_img[_SolutionIndex(attr.result_index - 1)].x[x.value]
+    MOI.check_result_index_bounds(model, attr)
+    return model.vertices[attr.result_index].x[x.value]
 end
 
 function MOI.get(model::Optimizer, attr::MOI.DualObjectiveValue)
     return model.lower_img[_SolutionIndex(attr.result_index - 1)].y
 end
+
+"""
+    ExtremeDirections()
+
+A model attribute for the extreme directions of the upper image, as a vector of
+objective vectors. See also [`extreme_directions`](@ref).
+"""
+struct ExtremeDirections <: MOI.AbstractModelAttribute end
+
+MOI.is_set_by_optimize(::ExtremeDirections) = true
+
+MOI.get(model::Optimizer, ::ExtremeDirections) = extreme_directions(model.upper_img)
+
+"""
+    AdjacentVertices(result_index::Int = 1)
+
+A model attribute for the result indices of the vertices that share an edge of the
+upper image with vertex `result_index`. See also [`adjacent_vertices`](@ref).
+"""
+struct AdjacentVertices <: MOI.AbstractModelAttribute
+    result_index::Int
+    AdjacentVertices(result_index::Int = 1) = new(result_index)
+end
+
+MOI.is_set_by_optimize(::AdjacentVertices) = true
+
+function MOI.get(model::Optimizer, attr::AdjacentVertices)
+    MOI.check_result_index_bounds(model, attr)
+    neighbors = model.vertices[attr.result_index].adj
+    return findall(v -> v.id.value in neighbors, model.vertices)
+end
+
+function _sorted_solutions(f, img)
+    return sort!([v for v in values(img) if f(v)]; by = v -> v.id.value)
+end
+
+"""
+    extreme_directions(upper_img)
+    extreme_directions(model)
+
+Return the extreme directions of the upper image as a vector of objective vectors.
+
+The argument is the upper image returned by [`solve`](@ref), [`molp_solve`](@ref) or
+[`vlp_solve`](@ref), or an optimized JuMP model.
+"""
+function extreme_directions(upper_img::Dict{_SolutionIndex,_Solution})
+    return [v.y for v in _sorted_solutions(v -> !v.isvertex, upper_img)]
+end
+
+extreme_directions(model) = MOI.get(model, ExtremeDirections())
+
+"""
+    adjacent_vertices(upper_img, v)
+    adjacent_vertices(model, i::Int)
+
+Return the vertices that share an edge of the upper image with a given vertex.
+
+For an upper image, `v` is one of its elements, and the result is a vector of elements.
+For an optimized JuMP model, `i` is a result index, and the result is a vector of result
+indices. Extreme directions are not included.
+"""
+function adjacent_vertices(upper_img::Dict{_SolutionIndex,_Solution}, v::_Solution)
+    return _sorted_solutions(u -> u.isvertex && u.id.value in v.adj, upper_img)
+end
+
+adjacent_vertices(model, i::Int) = MOI.get(model, AdjacentVertices(i))

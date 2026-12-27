@@ -162,8 +162,20 @@ model = Model(Bensolve.Optimizer)
 optimize!(model)
 
 status = termination_status(model)
-N = result_count(model) # number of vertices and extreme directions of the upper image
-objective_value(model, result = 1) # first vertex / extreme direction
+N = result_count(model) # number of vertices of the upper image
+objective_value(model, result = 1) # first vertex
+value.(x, result = 1) # a solution that attains the first vertex
+extreme_directions(model) # extreme directions of the upper image
+adjacent_vertices(model, 1) # result indices of the vertices adjacent to the first one
+```
+
+The upper image returned by `solve`, `molp_solve` and `vlp_solve` contains both the vertices
+and the extreme directions. The same functions work on it:
+
+```julia
+vertices = [v for v in values(upper_img) if v.isvertex]
+extreme_directions(upper_img)
+adjacent_vertices(upper_img, vertices[1]) # adjacent vertices, with fields `x` and `y`
 ```
 
 # Citation policy
