@@ -70,7 +70,7 @@ function _get_default_sol()
     )
 end
 
-_empty_image() = Dict{_SolutionIndex,_Solution}()
+_empty_image() = Dict{Int,_Solution}()
 
 # Read one image (`_img_*.sol`); `X` holds the preimage of each element and
 # `neighbors` maps a 0-based solution id to its adjacency/incidence list.
@@ -79,7 +79,7 @@ function _read_image(img_file, X, neighbors)
     for (i, (line, x)) in enumerate(zip(eachline(img_file), X))
         id = i - 1
         isvertex, y... = parse.(Float64, split(line))
-        image[_SolutionIndex(id)] = _Solution(id, x, y, neighbors[id], isvertex == 1)
+        image[id] = _Solution(id, x, y, neighbors[id], isvertex == 1)
     end
     return image
 end

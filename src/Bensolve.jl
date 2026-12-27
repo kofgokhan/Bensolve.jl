@@ -1,6 +1,6 @@
 module Bensolve
 
-export molp_solve, vlp_solve, solve
+export molp_solve, vlp_solve, solve, extreme_directions, adjacent_vertices
 
 import libbensolve_jll
 using SparseArrays
