@@ -26,17 +26,8 @@ mutable struct _ConstraintInfo
     _ConstraintInfo(row, set) = new(row, set, "")
 end
 
-struct _SolutionIndex
-    value::Int
-end
-
-Base.convert(::Type{Int}, x::_SolutionIndex) = x.value
-Base.convert(::Type{_SolutionIndex}, i::Int) = _SolutionIndex(i)
-Base.:(==)(i::_SolutionIndex, j::_SolutionIndex) = i.value == j.value
-Base.hash(idx::_SolutionIndex, h::UInt) = hash(idx.value, h)
-
 struct _Solution
-    id::_SolutionIndex
+    id::Int
     x::Vector{Float64}
     y::Vector{Float64}
     adj::Vector{Int}
@@ -48,8 +39,8 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
     ctype::cone_gen_type
     generator_matrix::Union{Nothing, AbstractMatrix{<:Real}}
     duality_vector::Union{Nothing, AbstractVector{<:Real}}
-    upper_img::Dict{_SolutionIndex,_Solution}
-    lower_img::Dict{_SolutionIndex,_Solution}
+    upper_img::Dict{Int,_Solution}
+    lower_img::Dict{Int,_Solution}
     vertices::Vector{_Solution}
     options::Dict{String,String}
     status::sol_status_type
@@ -60,8 +51,8 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
         DEFAULT,
         nothing,
         nothing,
-        Dict{_SolutionIndex,_Solution}(),
-        Dict{_SolutionIndex,_Solution}(),
+        Dict{Int,_Solution}(),
+        Dict{Int,_Solution}(),
         _Solution[],
         Dict{String,String}(),
         VLP_NOSTATUS,
@@ -74,8 +65,8 @@ function MOI.empty!(optimizer::Optimizer)
     optimizer.ctype = DEFAULT
     optimizer.generator_matrix = nothing
     optimizer.duality_vector = nothing
-    optimizer.upper_img = Dict{_SolutionIndex,_Solution}()
-    optimizer.lower_img = Dict{_SolutionIndex,_Solution}()
+    optimizer.upper_img = Dict{Int,_Solution}()
+    optimizer.lower_img = Dict{Int,_Solution}()
     optimizer.vertices = _Solution[]
     optimizer.options = Dict{String,String}()
     optimizer.status = VLP_NOSTATUS
@@ -340,7 +331,7 @@ function MOI.get(model::Optimizer, attr::MOI.VariablePrimal, x::MOI.VariableInde
 end
 
 function MOI.get(model::Optimizer, attr::MOI.DualObjectiveValue)
-    return model.lower_img[_SolutionIndex(attr.result_index - 1)].y
+    return model.lower_img[attr.result_index-1].y
 end
 
 """
@@ -371,11 +362,11 @@ MOI.is_set_by_optimize(::AdjacentVertices) = true
 function MOI.get(model::Optimizer, attr::AdjacentVertices)
     MOI.check_result_index_bounds(model, attr)
     neighbors = model.vertices[attr.result_index].adj
-    return findall(v -> v.id.value in neighbors, model.vertices)
+    return findall(v -> v.id in neighbors, model.vertices)
 end
 
 function _sorted_solutions(f, img)
-    return sort!([v for v in values(img) if f(v)]; by = v -> v.id.value)
+    return sort!([v for v in values(img) if f(v)]; by = v -> v.id)
 end
 
 """
@@ -387,24 +378,25 @@ Return the extreme directions of the upper image as a vector of objective vector
 The argument is the upper image returned by [`solve`](@ref), [`molp_solve`](@ref) or
 [`vlp_solve`](@ref), or an optimized JuMP model.
 """
-function extreme_directions(upper_img::Dict{_SolutionIndex,_Solution})
+function extreme_directions(upper_img::Dict{Int,_Solution})
     return [v.y for v in _sorted_solutions(v -> !v.isvertex, upper_img)]
 end
 
 extreme_directions(model) = MOI.get(model, ExtremeDirections())
 
 """
-    adjacent_vertices(upper_img, v)
+    adjacent_vertices(upper_img, id::Int)
     adjacent_vertices(model, i::Int)
 
 Return the vertices that share an edge of the upper image with a given vertex.
 
-For an upper image, `v` is one of its elements, and the result is a vector of elements.
-For an optimized JuMP model, `i` is a result index, and the result is a vector of result
-indices. Extreme directions are not included.
+For an upper image, `id` is the id of one of its elements, and the result is a vector of
+ids: `upper_img[id]` is the element with that id. For an optimized JuMP model, `i` is a
+result index, and the result is a vector of result indices. Extreme directions are not
+included.
 """
-function adjacent_vertices(upper_img::Dict{_SolutionIndex,_Solution}, v::_Solution)
-    return _sorted_solutions(u -> u.isvertex && u.id.value in v.adj, upper_img)
+function adjacent_vertices(upper_img::Dict{Int,_Solution}, id::Int)
+    return sort!([k for k in upper_img[id].adj if upper_img[k].isvertex])
 end
 
 adjacent_vertices(model, i::Int) = MOI.get(model, AdjacentVertices(i))

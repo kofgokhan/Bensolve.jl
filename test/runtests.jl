@@ -44,7 +44,7 @@ function _test_against_solution(name, P, B, a, b, l, u, X, Y; vertices_only = fa
 end
 
 function _is_edge(upper_img, lower_img, y1, y2)
-    id(y) = only(v.id.value for v in values(upper_img) if v.isvertex && v.y ≈ y)
+    id(y) = only(v.id for v in values(upper_img) if v.isvertex && v.y ≈ y)
     i, j, q = id(y1), id(y2), length(y1)
     weights = [
         [v.y[1:q-1]; 1 - sum(v.y[1:q-1])] for
@@ -56,8 +56,10 @@ end
 function _test_directions_and_neighbors(img)
     @test sort(extreme_directions(img)) ≈ [[-1, 1], [1, 0]]
     v1, v2 = sort([v for v in values(img) if v.isvertex]; by = v -> v.y)
-    @test adjacent_vertices(img, v1) == [v2]
-    @test adjacent_vertices(img, v2) == [v1]
+    @test adjacent_vertices(img, v1.id) == [v2.id]
+    @test adjacent_vertices(img, v2.id) == [v1.id]
+    @test img[v1.id] === v1
+    @test_throws KeyError adjacent_vertices(img, length(img))
 end
 
 const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]

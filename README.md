@@ -175,7 +175,8 @@ and the extreme directions. The same functions work on it:
 ```julia
 vertices = [v for v in values(upper_img) if v.isvertex]
 extreme_directions(upper_img)
-adjacent_vertices(upper_img, vertices[1]) # adjacent vertices, with fields `x` and `y`
+adjacent_vertices(upper_img, vertices[1].id) # ids of the adjacent vertices
+upper_img[vertices[1].id].y # look up an element by its id
 ```
 
 # Citation policy
