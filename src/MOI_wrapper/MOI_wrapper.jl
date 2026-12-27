@@ -284,19 +284,20 @@ function MOI.get(model::Optimizer, attr::MOI.PrimalStatus)
 end
 
 function MOI.get(model::Optimizer, ::MOI.RawStatusString)
-    if model.status == VLP_UNBOUNDED
-        return "VLP is totally unbounded, there is no solution"
-    elseif model.status == VLP_NOVERTEX
-        return "upper image of VLP has no vertex (this case is not covered by this version)"
+    if model.status == VLP_NOSTATUS
+        return "optimize! has not been called"
+    elseif model.status == VLP_OPTIMAL
+        return "VLP is solved"
     elseif model.status == VLP_INFEASIBLE
         return "VLP is infeasible"
     elseif model.status == VLP_UNBOUNDED
-        return "VLP is not bounded"
-    elseif model.status == VLP_OPTIMAL
-        return "VLP is solved"
-    else
-        return "Unknown Status"
+        return "VLP is totally unbounded, there is no solution"
+    elseif model.status == VLP_NOVERTEX
+        return "upper image of VLP has no vertex (this case is not covered by this version)"
+    elseif model.status == VLP_INPUTERROR
+        return "VLP has an invalid ordering cone or duality vector"
     end
+    return "unexpected status of an LP solved by Bensolve"
 end
 
 MOI.get(model::Optimizer, ::MOI.ResultCount) = length(model.vertices)
@@ -310,10 +311,10 @@ function MOI.get(model::Optimizer, ::MOI.TerminationStatus)::MOI.TerminationStat
         return MOI.INFEASIBLE
     elseif model.status == VLP_UNBOUNDED
         return MOI.DUAL_INFEASIBLE
-    elseif model.status == VLP_NOVERTEX
-        return MOI.INFEASIBLE_OR_UNBOUNDED
+    elseif model.status == VLP_INPUTERROR
+        return MOI.INVALID_MODEL
     end
-    return MOI.OTHER_ERROR  # VLP_INPUTERROR, VLP_UNEXPECTED_STATUS, unknown
+    return MOI.OTHER_ERROR  # VLP_NOVERTEX, VLP_UNEXPECTED_STATUS, unknown
 end
 
 function MOI.get(model::Optimizer, attr::MOI.ObjectiveValue)

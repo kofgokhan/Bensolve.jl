@@ -96,12 +96,8 @@ function _solve!(vlp, opt, filename::AbstractString; owns_vlp::Bool)
             end
             lp_init(vlp)
             lp_initialized = true
-            elapsed_time = @elapsed ret = alg(sol, vlp, opt) # need to handle when ret != 0
-            if ret > 0
-                num = lp_get_num(Csize_t(0))
-                write_log_file(vlp, sol, opt, Cdouble(elapsed_time), num)
-                display_info(opt, Cdouble(elapsed_time), num)
-            end
+            # The return value of `alg` carries no more information than `sol[].status`.
+            elapsed_time = @elapsed alg(sol, vlp, opt)
             status = sol[].status
             upper_img, lower_img = _empty_image(), _empty_image()
             if status == VLP_OPTIMAL
