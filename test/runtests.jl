@@ -401,7 +401,7 @@ end
         @testset "no vertex" begin
             model = _model([1.0 0.0; -1.0 0.0], [0.0 1.0], [0.0]; free = true)
             optimize!(model)
-            @test termination_status(model) == MOI.INFEASIBLE_OR_UNBOUNDED
+            @test termination_status(model) == MOI.OTHER_ERROR
             @test primal_status(model) == MOI.NO_SOLUTION
             @test raw_status(model) ==
                   "upper image of VLP has no vertex (this case is not covered by this version)"
@@ -413,9 +413,35 @@ end
             MOI.set(model, Bensolve.DualityVector(), [-1.0, 1.0])
             MOI.set(model, Bensolve.ConeType(), 0)
             optimize!(model)
-            @test termination_status(model) == MOI.OTHER_ERROR
+            @test termination_status(model) == MOI.INVALID_MODEL
             @test primal_status(model) == MOI.NO_SOLUTION
-            @test raw_status(model) == "Unknown Status"
+            @test raw_status(model) == "VLP has an invalid ordering cone or duality vector"
+        end
+
+        @testset "status codes" begin
+            opt = Bensolve.Optimizer()
+            raw = String[]
+            for (status, code) in [
+                Bensolve.VLP_NOSTATUS => MOI.OPTIMIZE_NOT_CALLED,
+                Bensolve.VLP_INFEASIBLE => MOI.INFEASIBLE,
+                Bensolve.VLP_UNBOUNDED => MOI.DUAL_INFEASIBLE,
+                Bensolve.VLP_NOVERTEX => MOI.OTHER_ERROR,
+                Bensolve.VLP_OPTIMAL => MOI.OPTIMAL,
+                Bensolve.VLP_INPUTERROR => MOI.INVALID_MODEL,
+                Bensolve.VLP_UNEXPECTED_STATUS => MOI.OTHER_ERROR,
+            ]
+                opt.status = status
+                @test MOI.get(opt, MOI.TerminationStatus()) == code
+                push!(raw, MOI.get(opt, MOI.RawStatusString()))
+            end
+            @test allunique(raw)
+        end
+
+        @testset "infeasible with unbounded directions" begin
+            model = _model([-1.0 0.0; 0.0 -1.0], [1.0 -1.0; -1.0 1.0], [1.0, 1.0])
+            optimize!(model)
+            @test termination_status(model) == MOI.DUAL_INFEASIBLE
+            @test primal_status(model) == MOI.NO_SOLUTION
         end
 
         @testset "cone attributes" begin
