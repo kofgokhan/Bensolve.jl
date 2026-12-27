@@ -62,9 +62,58 @@ function _test_directions_and_neighbors(img)
     @test_throws KeyError adjacent_vertices(img, length(img))
 end
 
+const CONTRADICTING_BOUNDS = [
+    "rows" => ([5.0], [1.0], [0.0, 0.0], [Inf, Inf]),
+    "columns" => ([1.0], [Inf], [3.0, 0.0], [1.0, Inf]),
+]
+
 const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
 
 @testset "Bensolve.jl using *.vlp files" begin
+    @testset "contradicting bounds in $name" for (name, bounds) in CONTRADICTING_BOUNDS
+        mktempdir() do dir
+            filename = joinpath(dir, "bounds.vlp")
+            _write_vlp(filename, [1.0 0.0; 0.0 1.0], [1.0 1.0], bounds..., 1)
+            status, img, _ = solve(filename)
+            @test status == Bensolve.VLP_INFEASIBLE
+            @test isempty(img)
+        end
+    end
+
+    @testset "invalid files" begin
+        mktempdir() do dir
+            for (name, text, message) in [
+                ("empty", "", r"line 1: unexpected end of file"),
+                ("sense", "p vlp foo 1 1 1 1 1\n", r"line 1: objective sense missing or invalid"),
+                ("row", "p vlp min 1 1 1 1 1\na 9 1 1\n", r"line 2: .* row number out of range"),
+                (
+                    "duplicate",
+                    "p vlp min 1 1 2 1 1\na 1 1 1\na 1 1 2\no 1 1 1\ne\n",
+                    r"duplicate coefficient",
+                ),
+                (
+                    "few",
+                    "p vlp min 1 1 2 1 1\na 1 1 1\no 1 1 1\ne\n",
+                    r"fewer coefficients than declared",
+                ),
+                (
+                    "cone",
+                    replace(read("examples/ex08.vlp", String), "k 2 0 1\n" => "k 2 0 -1\n"),
+                    r"c does not belong to interior of ordering cone",
+                ),
+            ]
+                filename = joinpath(dir, "$name.vlp")
+                write(filename, text)
+                status, img, _ = @test_logs (:error, message) solve(filename)
+                @test status == Bensolve.VLP_INPUTERROR
+                @test isempty(img)
+            end
+            missing_file = joinpath(dir, "missing.vlp")
+            @test_logs (:error, r"file not found") solve(missing_file)
+        end
+        @test_logs solve("examples/ex01.vlp")
+    end
+
     for i = 1:6
         filename = "examples/ex0$(i).vlp"
         status, upper_img, lower_img, solve_time = solve(filename)
@@ -104,6 +153,62 @@ const BENSOLVEHEDRA = [(2, 1), (2, 2), (2, 3), (3, 1), (3, 3)]
 end
 
 @testset "Bensolve.jl using functional interface" begin
+    @testset "input checks" begin
+        P, B, a, b = [1.0 0.0; 0.0 1.0], [1.0 1.0], [1.0], [Inf]
+        l, s, C, c = [0.0, 0.0], [Inf, Inf], [1.0 0.0; 0.0 1.0], [1.0, 1.0]
+
+        @testset "$name" for (name, args) in [
+            "P too narrow" => (P[:, 1:1], B, a, b, l, s),
+            "P too wide" => ([P [1.0, 1.0]], B, a, b, l, s),
+            "a too short" => (P, B, Float64[], b, l, s),
+            "b too long" => (P, B, a, [Inf, Inf], l, s),
+            "a and b too long" => (P, B, [1.0, 1.0], [Inf, Inf], l, s),
+            "l too short" => (P, B, a, b, [0.0], s),
+            "s too short" => (P, B, a, b, l, [Inf]),
+            "l and s too short" => (P, B, a, b, [0.0], [Inf]),
+        ]
+            @test_throws DimensionMismatch molp_solve(args...)
+            @test_throws DimensionMismatch vlp_solve(args..., C, c, 1, 0)
+        end
+
+        @testset "$name" for (name, args) in [
+            "no objectives" => (zeros(0, 2), B, a, b, l, s),
+            "NaN in P" => ([NaN 0.0; 0.0 1.0], B, a, b, l, s),
+            "Inf in B" => (P, [Inf 1.0], a, b, l, s),
+            "NaN in a" => (P, B, [NaN], b, l, s),
+            "NaN in s" => (P, B, a, b, l, [NaN, Inf]),
+            "Inf in a" => (P, B, [Inf], b, l, s),
+            "-Inf in s" => (P, B, a, b, l, [-Inf, Inf]),
+        ]
+            @test_throws ArgumentError molp_solve(args...)
+            @test_throws ArgumentError vlp_solve(args..., C, c, 1, 0)
+        end
+
+        @test_throws ArgumentError molp_solve(P, B, a, b, l, s, 0)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, C, c, 0, 0)
+        @test_throws DimensionMismatch vlp_solve(P, B, a, b, l, s, C, [1.0], 1, 0)
+        @test_throws DimensionMismatch vlp_solve(P, B, a, b, l, s, [1.0 1.0], c, 1, 0)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, C, [NaN, 1.0], 1, 0)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, [Inf 0.0; 0.0 1.0], c, 1, 0)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, C, c)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, C, c, 1, 2)
+        @test_throws ArgumentError vlp_solve(P, B, a, b, l, s, C, c, 1, 7)
+
+        @testset "contradicting bounds in $name" for (name, bounds) in CONTRADICTING_BOUNDS
+            @test molp_solve(P, B, bounds...)[1] == Bensolve.VLP_INFEASIBLE
+            @test vlp_solve(P, B, bounds..., C, c, 1, 0)[1] == Bensolve.VLP_INFEASIBLE
+        end
+
+        ref = _canonical(molp_solve(P, B, a, b, l, s)[2])
+        for ctype in [0, 1, Bensolve.CONE, Bensolve.DUALCONE]
+            _, img, _ = vlp_solve(P, B, a, b, l, s, C, c, 1, ctype)
+            @test _same_image(_canonical(img), ref)
+        end
+        status, img, _ = molp_solve(P, zeros(0, 2), Float64[], Float64[], l, s)
+        @test status == Bensolve.VLP_OPTIMAL
+        @test [v.y for v in values(img) if v.isvertex] ≈ [[0.0, 0.0]]
+    end
+
     @testset "extreme directions and adjacent vertices" begin
         P, B = [1.0 -1.0; 1.0 1.0], [2.0 1.0; 1.0 2.0]
         _, img, _ = molp_solve(P, B, [6.0, 6.0], [Inf, Inf], [0.0, 0.0], [Inf, Inf])
@@ -412,7 +517,7 @@ end
             MOI.set(model, Bensolve.OrderingCone(), [1.0 0.0; 0.0 1.0])
             MOI.set(model, Bensolve.DualityVector(), [-1.0, 1.0])
             MOI.set(model, Bensolve.ConeType(), 0)
-            optimize!(model)
+            @test_logs (:error, r"c does not belong to interior") optimize!(model)
             @test termination_status(model) == MOI.INVALID_MODEL
             @test primal_status(model) == MOI.NO_SOLUTION
             @test raw_status(model) == "VLP has an invalid ordering cone or duality vector"
@@ -490,6 +595,89 @@ end
             @test i !== nothing
             @test MOI.get(opt, MOI.VariablePrimal(i), map[x[2]]) ≈ 1.0
             @test MOI.get(opt, MOI.VariablePrimal(i), map[x[3]]) ≈ 2.0
+        end
+    end
+
+    @testset "input checks" begin
+        function _cone_model(; attributes...)
+            model = Model(Bensolve.Optimizer)
+            @variable(model, x[1:2] >= 0)
+            @constraint(model, x[1] + x[2] >= 1)
+            @objective(model, Min, [x[1], x[2]])
+            for (name, value) in attributes
+                MOI.set(model, getfield(Bensolve, name)(), value)
+            end
+            return model
+        end
+
+        C, c = [1.0 -0.5; 0.0 1.0], [1.0, 1.0]
+        @testset "incomplete cone" begin
+            for attributes in [
+                (; OrderingCone = C),
+                (; OrderingCone = C, DualityVector = c),
+                (; OrderingCone = C, ConeType = 0),
+                (; OrderingCone = C, DualityVector = c, ConeType = 2),
+                (; OrderingCone = C, DualityVector = c, ConeType = 7),
+                (; DualityVector = c),
+                (; ConeType = 0),
+            ]
+                @test_throws ArgumentError optimize!(_cone_model(; attributes...))
+            end
+            model = _cone_model(; OrderingCone = C, DualityVector = [1.0], ConeType = 0)
+            @test_throws DimensionMismatch optimize!(model)
+        end
+
+        @testset "cone type $i" for (i, ctype) in
+                                    [0 => Bensolve.CONE, 1 => Bensolve.DUALCONE]
+            models = [
+                _cone_model(; OrderingCone = C, DualityVector = c, ConeType = t) for
+                t in (i, ctype)
+            ]
+            optimize!.(models)
+            @test all(m -> termination_status(m) == MOI.OPTIMAL, models)
+            Y = [[objective_value(m; result = i) for i = 1:result_count(m)] for m in models]
+            @test Y[1] == Y[2]
+            @test sort(extreme_directions(models[1])) == sort(extreme_directions(models[2]))
+            @test MOI.get(models[2], Bensolve.ConeType()) == ctype
+            opt = Bensolve.Optimizer()
+            MOI.set(opt, Bensolve.ConeType(), i)
+            @test MOI.get(opt, Bensolve.ConeType()) == ctype
+        end
+
+        @testset "default cone type without a cone" begin
+            model = _cone_model(; ConeType = Bensolve.DEFAULT)
+            optimize!(model)
+            @test termination_status(model) == MOI.OPTIMAL
+        end
+
+        @testset "no objective sense" begin
+            model = _cone_model()
+            set_objective_sense(model, MOI.FEASIBILITY_SENSE)
+            @test_throws ArgumentError optimize!(model)
+            model = Model(Bensolve.Optimizer)
+            @variable(model, x >= 0)
+            @test_throws ArgumentError optimize!(model)
+        end
+
+        @testset "contradicting bounds in $name" for (name, (a, b, l, u)) in CONTRADICTING_BOUNDS
+            model = Model(Bensolve.Optimizer)
+            @variable(model, l[i] <= x[i = 1:2] <= u[i])
+            @constraint(model, a[1] <= x[1] + x[2] <= b[1])
+            @objective(model, Min, [x[1], x[2]])
+            optimize!(model)
+            @test termination_status(model) == MOI.INFEASIBLE
+            @test result_count(model) == 0
+        end
+
+        @testset "invalid bounds" begin
+            for set in [MOI.GreaterThan(Inf), MOI.LessThan(-Inf)]
+                model = _cone_model()
+                @constraint(model, model[:x][1] + model[:x][2] in set)
+                @test_throws ArgumentError optimize!(model)
+                model = _cone_model()
+                @variable(model, y in set)
+                @test_throws ArgumentError optimize!(model)
+            end
         end
     end
 

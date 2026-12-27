@@ -56,6 +56,53 @@ function _build_A_ext(P::AbstractMatrix{<:Real}, B::AbstractMatrix{<:Real})
     return l2d, l2d_ref, length(V_B), length(V_P)
 end
 
+function _check_size(name, actual, expected)
+    actual == expected ||
+        throw(DimensionMismatch("$name has size $actual, but it should be $expected"))
+    return
+end
+
+function _check_bounds(name, bounds, invalid)
+    any(x -> isnan(x) || x == invalid, bounds) &&
+        throw(ArgumentError("$name must not contain NaN or $invalid"))
+    return
+end
+
+function _check_input(P, B, a, b, l, s, opt_dir)
+    m, n = size(B)
+    q = size(P, 1)
+    q >= 1 || throw(ArgumentError("P must have at least one row (objective)"))
+    _check_size("P", size(P), (q, n))
+    _check_size("a", size(a), (m,))
+    _check_size("b", size(b), (m,))
+    _check_size("l", size(l), (n,))
+    _check_size("s", size(s), (n,))
+    all(isfinite, P) || throw(ArgumentError("P must be finite"))
+    all(isfinite, B) || throw(ArgumentError("B must be finite"))
+    _check_bounds("a", a, Inf)
+    _check_bounds("b", b, -Inf)
+    _check_bounds("l", l, Inf)
+    _check_bounds("s", s, -Inf)
+    opt_dir in (1, -1) ||
+        throw(ArgumentError("opt_dir must be 1 (min) or -1 (max), not $opt_dir"))
+    return
+end
+
+function _check_cone(generator_matrix, duality_vector, ctype, q)
+    Int(ctype) in (Int(CONE), Int(DUALCONE)) || throw(
+        ArgumentError(
+            "the cone type must be CONE (0) or DUALCONE (1) if an ordering cone is given",
+        ),
+    )
+    _check_size("the generator matrix", size(generator_matrix), (q, size(generator_matrix, 2)))
+    _check_size("the duality vector", size(duality_vector), (q,))
+    all(isfinite, generator_matrix) ||
+        throw(ArgumentError("the generator matrix must be finite"))
+    all(isfinite, duality_vector) ||
+        throw(ArgumentError("the duality vector must be finite"))
+    return
+end
+
 function vlp_solve(
     P::AbstractMatrix{<:Real},
     B::AbstractMatrix{<:Real},
@@ -66,8 +113,11 @@ function vlp_solve(
     generator_matrix::AbstractMatrix{<:Real},
     duality_vector::AbstractVector{<:Real},
     opt_dir::Int = 1,
-    ctype::Int = 2,
+    ctype::Union{Int,cone_gen_type} = DEFAULT,
 )
+    _check_input(P, B, a, b, l, s, opt_dir)
+    _check_cone(generator_matrix, duality_vector, ctype, size(P, 1))
+
     # Getting the dimensions.
     m, n, q = size(B)..., size(P, 1)
 
@@ -80,15 +130,11 @@ function vlp_solve(
 
     n_gen = size(generator_matrix, 2)
 
-    cone_gen = cone_gen_type(ctype)
+    cone_gen = cone_gen_type(Int(ctype))
 
     # Owned Cdouble buffers: C reads these via raw pointers, so they must be
     # Float64 and kept alive (GC.@preserve below) for the whole solve.
-    gen::Vector{Cdouble} = if cone_gen in (CONE, DUALCONE)
-        Cdouble.(vec(permutedims(generator_matrix)))
-    else
-        Cdouble.(vec(Matrix{Cdouble}(LinearAlgebra.I, n_gen, n_gen)))
-    end
+    gen::Vector{Cdouble} = Cdouble.(vec(permutedims(generator_matrix)))
     c::Vector{Cdouble} = Cdouble.(duality_vector)
 
     # Get a default opttype
@@ -127,6 +173,8 @@ function molp_solve(
     s::AbstractVector{<:Real},
     opt_dir::Int = 1;
 )
+    _check_input(P, B, a, b, l, s, opt_dir)
+
     # Getting the dimensions.
     m, n, q = size(B)..., size(P, 1)
 

@@ -84,6 +84,34 @@ function _read_image(img_file, X, neighbors)
     return image
 end
 
+# Bensolve prints its error messages to the C stdout: log them in Julia instead.
+function _log_c_output(f)
+    return mktemp() do path, io
+        Libc.flush_cstdio()
+        ret = redirect_stdout(io) do
+            ret = f()
+            Libc.flush_cstdio()
+            return ret
+        end
+        close(io)
+        message = strip(read(path, String))
+        if ret != 0
+            @error "Bensolve: $message"
+        elseif !isempty(message)
+            @warn "Bensolve: $message"
+        end
+        return ret
+    end
+end
+
+function _has_contradicting_bounds(ptr::Ptr{boundlist})
+    bounds = unsafe_load(ptr)
+    return any(1:bounds.size) do i
+        return unsafe_load(bounds.type, i) == Cchar('d') &&
+               unsafe_load(bounds.lb, i) > unsafe_load(bounds.ub, i)
+    end
+end
+
 function _solve!(vlp, opt, filename::AbstractString; owns_vlp::Bool)
     sol = _get_default_sol()
     lp_initialized = false
@@ -91,8 +119,11 @@ function _solve!(vlp, opt, filename::AbstractString; owns_vlp::Bool)
         return mktempdir("."; prefix = "jl_Bensolve_") do tmp
             # Set output location
             set_opt(opt, 7, ["./bensolve", filename, "-s", "--output_filename", tmp * "/", "--message_level", "0"])
-            if sol_init(sol, vlp, opt) != 0
+            if _log_c_output(() -> sol_init(sol, vlp, opt)) != 0
                 return VLP_INPUTERROR, _empty_image(), _empty_image(), 0.0
+            end
+            if any(_has_contradicting_bounds, (vlp[].rows, vlp[].cols))
+                return VLP_INFEASIBLE, _empty_image(), _empty_image(), 0.0
             end
             lp_init(vlp)
             lp_initialized = true
