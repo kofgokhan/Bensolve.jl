@@ -90,6 +90,9 @@ end
 function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
     MOI.empty!(dest)
     sense = MOI.get(src, MOI.ObjectiveSense())
+    if sense == MOI.FEASIBILITY_SENSE
+        throw(ArgumentError("Bensolve needs an objective with MIN_SENSE or MAX_SENSE"))
+    end
     variables = MOI.get(src, MOI.ListOfVariableIndices())
     n = 0
     for x in variables
@@ -108,8 +111,8 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
             f = MOI.get(src, MOI.ConstraintFunction(), ci)
             s = MOI.get(src, MOI.ConstraintSet(), ci)
             lower, upper = _bounds(s)
-            if !isinf(lower) l[dest.map[f].value] = lower end
-            if !isinf(upper) u[dest.map[f].value] = upper end
+            if lower != -Inf l[dest.map[f].value] = lower end
+            if upper != Inf u[dest.map[f].value] = upper end
         end
     end
 
@@ -154,8 +157,8 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
             end
             s = MOI.get(src, MOI.ConstraintSet(), ci)
             lower, upper = _bounds(s)
-            if !isinf(lower) a[dest.map[ci].value] = lower end
-            if !isinf(upper) b[dest.map[ci].value] = upper end
+            if lower != -Inf a[dest.map[ci].value] = lower end
+            if upper != Inf b[dest.map[ci].value] = upper end
         end
     end
     # Bensolve has no objective constants: add them as a variable fixed to 1.
@@ -167,7 +170,12 @@ function MOI.optimize!(dest::Optimizer, src::MOI.ModelLike)
     end
     C = MOI.get(src, OrderingCone())
     c = MOI.get(src, DualityVector())
-    ctype = MOI.get(src, ConeType())
+    ctype = something(MOI.get(src, ConeType()), DEFAULT)
+    if C === nothing && (c !== nothing || Int(ctype) != Int(DEFAULT))
+        throw(ArgumentError("DualityVector and ConeType need an OrderingCone"))
+    elseif C !== nothing && c === nothing
+        throw(ArgumentError("OrderingCone needs a DualityVector"))
+    end
     if C === nothing
         status, upper_img, lower_img, solve_time = molp_solve(
             objective_matrix,
@@ -264,6 +272,10 @@ function MOI.set(model::Optimizer, ::ConeType, ctype::cone_gen_type)
     model.ctype = ctype
     return
 end
+
+MOI.set(model::Optimizer, attr::ConeType, i::Int) = MOI.set(model, attr, cone_gen_type(i))
+
+MOI.Utilities.map_indices(::F, ctype::cone_gen_type) where {F<:Function} = ctype
 
 function MOI.get(model::Optimizer, ::ConeType)
     return model.ctype
