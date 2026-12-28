@@ -31,7 +31,7 @@ P_{q1} x_1 + P_{q2} x_2 + \dots + P_{qn} x_n \\
 
 \text{subject to} \quad
 a_1 & \le B_{11} x_1 + B_{12} x_2 + \dots + B_{1n} x_n \le b_1 \\
-a_2 & \le B_{21} x_1 + B_{12} x_2 + \dots + B_{1n} x_n \le b_2 \\
+a_2 & \le B_{21} x_1 + B_{22} x_2 + \dots + B_{2n} x_n \le b_2 \\
 & \dots \\
 a_m & \le B_{m1} x_1 + B_{m2} x_2 + \dots + B_{mn} x_n \le b_m
 \end{split} \\
